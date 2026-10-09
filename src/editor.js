@@ -122,7 +122,10 @@ export function createEditor({ parent, doc = '', onChange, onCursorActivity, ext
 
     /** 現在一番上に見えている行(0始まり)と、その行内でのスクロール割合(0〜1)。 */
     getTopFractionalLine() {
-      const scrollTop = view.scrollDOM.scrollTop;
+      // lineBlockAtHeight / block.top は文書の先頭(.cm-content の上余白の内側)が 0。
+      // scrollTop はスクロール領域の先頭が 0 なので、上余白の分を引いてそろえる
+      // (引かないと割合が余白分ずれ、縦に長い画像の行ではプレビューで大きくずれる)。
+      const scrollTop = view.scrollDOM.scrollTop - view.documentPadding.top;
       const block = view.lineBlockAtHeight(scrollTop);
       const lineNumber = view.state.doc.lineAt(block.from).number - 1;
       const fraction = block.height > 0 ? (scrollTop - block.top) / block.height : 0;
@@ -135,7 +138,7 @@ export function createEditor({ parent, doc = '', onChange, onCursorActivity, ext
       const lineNumber = Math.max(1, Math.min(doc2.lines, line + 1));
       const lineInfo = doc2.line(lineNumber);
       const block = view.lineBlockAt(lineInfo.from);
-      view.scrollDOM.scrollTop = block.top + block.height * fraction;
+      view.scrollDOM.scrollTop = view.documentPadding.top + block.top + block.height * fraction;
     },
 
     /** スクロール DOM 要素そのもの(scroll イベントの購読用)。 */

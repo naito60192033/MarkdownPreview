@@ -119,3 +119,14 @@ test('```mark コードブロックの中は改行しても <br> にならない
   const { html } = await renderDocument(text, { path: 'a.md', readText: makeReadText({}) });
   assert.doesNotMatch(html, /<br>/);
 });
+
+test('空行なしで続けた画像にも、その画像の行の data-line が付く(スクロール同期の目印)', async () => {
+  const text = '## T\n\n- a\n![](1.png)\n- b\n![](2.png)\n![](3.png)\n- c\n';
+  const { html } = await renderDocument(text);
+  const lines = [...html.matchAll(/<img src="(\d)\.png"[^>]*data-line="(\d+)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(lines, [
+    ['1', '3'],
+    ['2', '5'],
+    ['3', '6'],
+  ]);
+});

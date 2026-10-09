@@ -4001,6 +4001,88 @@ async function runTests(browser) {
     }
   });
 
+  await test('空行なしでリスト項目の直後に画像を続けた md でも、エディタ上端の画像の行とプレビュー上端の画像がそろう', async () => {
+    const dir = await mkTmpDir();
+    try {
+      await fs.mkdir(path.join(dir, 'images'));
+      await fs.writeFile(path.join(dir, 'images', 'x.png'), Buffer.from(TEST_PNG_BASE64, 'base64'));
+      // 手順書の書き方: 「- 手順」の直後に空行なしで画像(高さはまちまち・2 枚続きもある)。
+      const lines = ['## 手順', ''];
+      const imageLines = []; // [エディタの行(0 始まり), プレビューでの img の順番]
+      let imgIndex = 0;
+      for (let i = 0; i < 150; i++) {
+        lines.push(`- 手順${i}`);
+        const count = i % 3 === 1 ? 2 : 1;
+        for (let k = 0; k < count; k++) {
+          imageLines.push([lines.length, imgIndex++]);
+          lines.push(`![](images/x.png){height=${i % 2 === 0 ? 500 : 120}}`);
+        }
+      }
+      await fs.writeFile(path.join(dir, 'doc.md'), lines.join('\n') + '\n', 'utf8');
+      await withPage(browser, { rootDir: dir }, async ({ page, consoleErrors }) => {
+        await pickFolderAndOpen(page, 'doc.md');
+        await waitFor(async () =>
+          page.evaluate(() =>
+            Array.from(window.__mdpreview.getPreviewDocument().querySelectorAll('img')).every(
+              (img) => img.complete && img.naturalWidth > 0
+            )
+          )
+        );
+        await sleep(300);
+
+        // 文書の前半〜中ほど(最下部へ寄せる範囲より前)の画像の行をいくつか試す。
+        for (const [editorLine, imgIdx] of [imageLines[6], imageLines[10], imageLines[15], imageLines[41]]) {
+          const result = await page.evaluate(
+            async ({ editorLine, imgIdx }) => {
+              const scroller = document.querySelector('.cm-scroller');
+              const content = document.querySelector('.cm-content');
+              const lineEl = document.querySelector('.cm-line');
+              const padTop = parseFloat(getComputedStyle(content).paddingTop) || 0;
+              const lh = lineEl.getBoundingClientRect().height;
+              const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+              // 行の高さからおおよその位置へ動かして描画させ、行番号のガターで正確に合わせる。
+              scroller.scrollTop = padTop + editorLine * lh;
+              await wait(100);
+              const gutter = Array.from(document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')).find(
+                (g) => g.textContent === String(editorLine + 1)
+              );
+              scroller.scrollTop +=
+                gutter.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+              await wait(200);
+              const doc = window.__mdpreview.getPreviewDocument();
+              const se = doc.scrollingElement;
+              const img = doc.querySelectorAll('img')[imgIdx];
+              return {
+                editorRemain: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+                editorClient: scroller.clientHeight,
+                // エディタの scrollTop は整数でしか動かないため、エディタ 1px が
+                // プレビューで何 px に当たるか(画像の高さ ÷ 行の高さ)を許容誤差に使う。
+                tolerance: img.getBoundingClientRect().height / lh + 3,
+                imgTop: img.getBoundingClientRect().top + se.scrollTop,
+                previewTop: se.scrollTop,
+                previewMax: se.scrollHeight - se.clientHeight,
+              };
+            },
+            { editorLine, imgIdx }
+          );
+          assert.ok(
+            result.editorRemain > result.editorClient,
+            `前提条件が崩れています: エディタの残りが 1 画面未満で、最下部へ寄せる範囲に入っています(${JSON.stringify(result)})`
+          );
+          assert.ok(
+            Math.abs(result.previewTop - result.imgTop) <= result.tolerance,
+            `エディタ上端の画像の行(${editorLine})に対し、プレビュー上端が画像の上端とずれています: ${JSON.stringify(result)}`
+          );
+        }
+
+        printConsoleErrors(consoleErrors, 'スクロール同期(段落内の画像)');
+        assert.equal(consoleErrors.length, 0, 'コンソールエラーが発生しました');
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   await test('スクロールしたエディタの表示最下部付近で End+Enter を繰り返しても、プレビューの scrollTop が1回あたり大きく飛ばない', async () => {
     const dir = await mkTmpDir();
     try {

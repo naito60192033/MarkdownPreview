@@ -11,7 +11,9 @@
 //
 // data-line: 展開後テキスト上の 0 始まり行番号を、対象のブロックトークン
 // (paragraph/heading/list_item/table/blockquote/fence/code_block/hr/html_block)
-// に付与する。スクロール同期(src/scroll-sync.js)はこれを起点に行う。
+// に付与する。段落内の画像(`![]()`)にも、その画像がある行の番号を付ける
+// (空行なしで画像を続けて書いた手順書でも位置がずれないように)。
+// スクロール同期(src/scroll-sync.js)はこれを起点に行う。
 //
 // ```mermaid コードブロックは通常のコードとして色付けせず、元のソースを保持した
 // プレースホルダ要素に変換する(実際の描画は iframe を持つ親ドキュメント側で行う。
@@ -95,6 +97,9 @@ function applyPostProcessing(md) {
       if (DATA_LINE_TYPES.has(token.type) && token.map) {
         token.attrSet('data-line', String(token.map[0]));
       }
+      if (token.type === 'inline' && token.map && token.children) {
+        setImageDataLines(token);
+      }
       if (token.type === 'fence') {
         const lang = (token.info || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
         if (!NO_HLJS_LANGS.has(lang)) {
@@ -103,6 +108,20 @@ function applyPostProcessing(md) {
       }
     }
   });
+}
+
+// 段落内の画像(`![]()`)にも、その画像がある行の data-line を付ける。
+// 「- テキスト」の直後に空行なしで画像の行を続ける書き方では、画像の行は直前の
+// 段落(リスト項目)の続きになり、ブロック単位の data-line だけでは段落の先頭にしか
+// 目印がない。その間を行数で線形補間すると、縦に長い画像の途中でスクロール位置が
+// ずれるため、画像 1 枚ずつを目印にする。行番号は段落の先頭行に、画像より前の
+// 改行(softbreak / hardbreak)の数を足して求める。
+function setImageDataLines(inlineToken) {
+  let line = inlineToken.map[0];
+  for (const child of inlineToken.children) {
+    if (child.type === 'softbreak' || child.type === 'hardbreak') line++;
+    else if (child.type === 'image') child.attrSet('data-line', String(line));
+  }
 }
 
 // ```mermaid コードブロックを、元のソースを保持したプレースホルダ要素に変換する。
