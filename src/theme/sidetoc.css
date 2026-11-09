@@ -57,10 +57,13 @@
  *   --mdp-sidetoc-bg              目次のカードの背景
  *   --mdp-sidetoc-border          目次のカードの枠線
  *
- * 「今読んでいる見出しの強調」は JavaScript を使わず、CSS の
+ * 「今読んでいる見出しの強調」は CSS の
  * `scroll-target-group: auto`(目次を包む `.mdp-sidetoc` に指定)+
  * `:target-current` 疑似クラス(Chrome/Edge 140 以降)で行う。対応していない
  * ブラウザでは強調が出ないだけで、目次の表示とクリックでの移動は問題なく動く。
+ * 目次が画面より長いとき、強調中の項目を目次の見える範囲へ収める目次自体の
+ * スクロールだけは CSS ではできないため、src/render/sidetoc.js の
+ * followSideTocCurrent(HTML 出力では本文末尾の script 要素、アプリでは親ウィンドウから)で行う。
  *
  * alerts.css / outline.css と同じく、標準 CSS(base.css)を「使う」をオフにしても
  * 常に適用される。
@@ -112,7 +115,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   /* 目次内のリンクをグループ化し、:target-current(下記)で「今読んでいる見出し」を
-   * 判定できるようにする(JavaScript 不使用でのスクロール連動)。 */
+   * 判定できるようにする(スクロール連動の強調)。 */
   scroll-target-group: auto;
 
   margin: 12px 0 24px;

@@ -22,7 +22,9 @@
 //     HTML 出力(src/export.js)と同じ部品)を本文の左に出す。setSideTocEnabled(on) で
 //     有効/無効を切り替え(値を保持するだけ)、次回以降の render() で本文・目次の
 //     両方を組み立て直す(開閉のチェック状態は差し替えのたびに失われる。
-//     sidetoc-app.css の設計どおり、開き直すたびに幅の既定に戻る)
+//     sidetoc-app.css の設計どおり、開き直すたびに幅の既定に戻る)。目次が長いときに
+//     強調中の項目へ目次をスクロールさせる処理(followSideTocCurrent)は iframe の
+//     load 時に 1 回だけ登録する
 //
 // iframe には sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" を
 // 付け、md 内の <script> やインラインイベントハンドラ属性が実行されないようにする。
@@ -46,7 +48,7 @@ import sidetocAppCss from '../theme/sidetoc-app.css';
 import { dirname, joinPath, isExternalUrl, urlToPath, extname } from '../fs/paths.js';
 import { getFileHandleByPath } from '../fs/workspace.js';
 import { applyOutline } from '../render/outline.js';
-import { collectSideTocItems, buildSideTocNav } from '../render/sidetoc.js';
+import { collectSideTocItems, buildSideTocNav, followSideTocCurrent } from '../render/sidetoc.js';
 
 mermaid.initialize({ startOnLoad: false });
 
@@ -151,6 +153,9 @@ export function createPreview({ iframe, onOpenMdLink }) {
           const sidetocStyleEl = docRef.getElementById('mdpreview-sidetoc-style');
           if (sidetocStyleEl) sidetocStyleEl.textContent = sideTocCssAll;
           attachLinkHandler();
+          // iframe はスクリプト無効なので、目次を強調に合わせてスクロールさせる処理は
+          // アプリ側から iframe のスクロールを見張って行う(目次の作り直し後も有効)。
+          followSideTocCurrent(iframe.contentWindow);
           ready = true;
           resolve();
         },

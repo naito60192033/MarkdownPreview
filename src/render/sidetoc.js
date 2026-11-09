@@ -10,6 +10,9 @@
 // - collectSideTocItems(rootEl, ignoredIds): rootEl 配下の見出しから項目一覧を作る
 // - buildSideTocNav(doc, items): toggle(チェックボックス)と nav(見出し+ul+帯)の
 //   2 要素を組み立てる(`.mdp-layout` で包む処理は呼び出し側の責務)
+// - followSideTocCurrent(win): ページのスクロールに合わせて、目次の中で強調中の
+//   項目(a:target-current)が目次の見える範囲に入るよう目次自体をスクロールする
+// - SIDE_TOC_FOLLOW_SOURCE: 上の関数を HTML 出力の script 要素に埋め込むための文字列
 
 import { renderSideTocHtml } from './toc.js';
 
@@ -99,3 +102,58 @@ export function buildSideTocNav(doc, items) {
 
   return { toggle, nav };
 }
+
+/**
+ * 目次が画面より長いと、強調(a:target-current。CSS が付ける)が目次の見える範囲の
+ * 外へ出てしまう(目次は CSS だけではスクロールしない)。ページのスクロールのたびに
+ * 強調中のリンクを探し、見える範囲から外れていれば目次(.mdp-sidetoc)だけを最小限
+ * スクロールして収める。ページ自体はスクロールしない(scrollIntoView は使わない)。
+ * 目次の要素は毎回探し直すので、呼び出し側が目次を作り直しても 1 回の登録で足りる。
+ *
+ * HTML 出力では Function.prototype.toString() で文字列化して埋め込む
+ * (SIDE_TOC_FOLLOW_SOURCE)ため、この関数は外側の変数・import を一切参照しないこと。
+ * :target-current に対応していないブラウザでは querySelector が例外を投げるので、
+ * 何もしない(強調が出ないだけ、という従来の振る舞いのまま)。
+ * @param {Window} win スクロールを見張るウィンドウ(アプリでは iframe の contentWindow)
+ */
+export function followSideTocCurrent(win) {
+  const doc = win.document;
+  const MARGIN = 24;
+  let queued = false;
+  function update() {
+    queued = false;
+    const nav = doc.querySelector('.mdp-sidetoc');
+    if (!nav || nav.scrollHeight <= nav.clientHeight) return;
+    let a;
+    try {
+      a = nav.querySelector('a:target-current');
+    } catch (e) {
+      return;
+    }
+    if (!a) return;
+    const ar = a.getBoundingClientRect();
+    if (!ar.height) return; // 畳んでいる(リストが非表示)
+    const nr = nav.getBoundingClientRect();
+    const top = nr.top + nav.clientTop + MARGIN;
+    const bottom = nr.top + nav.clientTop + nav.clientHeight - MARGIN;
+    if (ar.top < top) nav.scrollTop -= top - ar.top;
+    else if (ar.bottom > bottom) nav.scrollTop += ar.bottom - bottom;
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    // :target-current はスクロール後のフレームで更新されるため、少し待ってから見る
+    // (win.setTimeout ではなく呼び出し側の setTimeout を使う。アプリの iframe は
+    // スクリプト無効の sandbox なので、iframe 側のタイマーには頼らない)
+    setTimeout(update, 50);
+  }
+  win.addEventListener('scroll', schedule, { passive: true });
+  win.addEventListener('scrollend', schedule);
+  win.addEventListener('resize', schedule);
+  schedule();
+}
+
+// HTML 出力の script 要素の本文にする文字列(script 要素は呼び出し側が DOM で作る。
+// バンドル後の JS に script の開始タグの文字列を直書きすると build.mjs の
+// assertNoDoubleEscape に掛かるため)。
+export const SIDE_TOC_FOLLOW_SOURCE = `(${followSideTocCurrent.toString()})(window);`;

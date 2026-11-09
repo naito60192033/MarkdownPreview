@@ -21,8 +21,9 @@
 // 結果から組み立てて渡す)を渡し、かつ本文に h2〜h6(id あり・ignoredIds に無い
 // もの)が 1 つ以上あるときは、本文を次のように包み、サイドバーの目次(Qiita 風。
 // 画面左側に固定表示。「«」ボタンまたは畳んだときの帯をクリックすると開閉する
-// (隠しチェックボックス + CSS だけで実現。JavaScript は使わない)。「今読んでいる
-// 見出し」の強調も CSS の :target-current だけで行う)を付ける。sidetoc.css は
+// (隠しチェックボックス + CSS だけで実現)。「今読んでいる見出し」の強調は CSS の
+// :target-current で行い、目次が画面より長いときに強調中の項目を目次の見える範囲へ
+// 収めるスクロールだけ、末尾の小さな <script>(followSideTocCurrent)で行う)を付ける。sidetoc.css は
 // style.css より前に追加する(style.css で上書きできるように)。
 //   <body><div class="mdp-layout">
 //     <input type="checkbox" id="mdp-sidetoc-toggle" class="mdp-sidetoc-toggle">
@@ -35,13 +36,14 @@
 //       <label for="mdp-sidetoc-toggle" class="mdp-sidetoc-strip">»目次(縦書き)</label>
 //     </nav>
 //     <div class="crossnote markdown-preview">本文</div>
-//   </div></body></html>
+//   </div>
+//   <script>(followSideTocCurrent)(window);</script></body></html>
 //
 // 書き込みは writeByPath(root, path, html, {})(競合チェックなし。常に上書き)。
 
 import { dirname, basename, joinPath, urlToPath, isExternalUrl } from './fs/paths.js';
 import { getFileHandleByPath, writeByPath } from './fs/workspace.js';
-import { collectSideTocItems, buildSideTocNav } from './render/sidetoc.js';
+import { collectSideTocItems, buildSideTocNav, SIDE_TOC_FOLLOW_SOURCE } from './render/sidetoc.js';
 import sidetocCss from './theme/sidetoc.css';
 import sidetocExportCss from './theme/sidetoc-export.css';
 
@@ -140,7 +142,11 @@ function buildExportBody(doc, clone, sideToc) {
   layout.appendChild(nav);
   layout.appendChild(clone);
 
-  return { bodyHtml: layout.outerHTML, sideTocCss: sideTocCssAll };
+  // 目次が画面より長いとき、強調中の項目が見える範囲に入るよう目次をスクロールさせる
+  // 小さなスクリプト(src/render/sidetoc.js の followSideTocCurrent)。
+  const script = doc.createElement('script');
+  script.textContent = SIDE_TOC_FOLLOW_SOURCE;
+  return { bodyHtml: layout.outerHTML + '\n' + script.outerHTML, sideTocCss: sideTocCssAll };
 }
 
 function composeHtml({ title, css, bodyHtml }) {

@@ -124,6 +124,58 @@ function fillerParagraphs(n) {
   return Array.from({ length: n }, (_, i) => `本文の行 ${i + 1} です。`).join('\n\n');
 }
 
+// 目次が画面より長くなる文書(h2 を n 個。各見出しの間に本文を挟む)。
+function longSideTocDoc(n) {
+  const parts = ['# タイトル', ''];
+  for (let i = 1; i <= n; i++) parts.push(`## 見出し${i}`, '', fillerParagraphs(6), '');
+  return parts.join('\n');
+}
+
+// 長い目次の追従の検査。evalFn(fn, arg) は対象の document 上で fn(arg) を評価する
+// (HTML 出力ならページそのもの、アプリなら iframe の中)。
+async function assertSideTocFollows(page, evalFn) {
+  const state = () => {
+    const nav = document.querySelector('.mdp-sidetoc');
+    const a = nav.querySelector('a:target-current');
+    const nr = nav.getBoundingClientRect();
+    const ar = a ? a.getBoundingClientRect() : null;
+    return {
+      overflow: nav.scrollHeight > nav.clientHeight,
+      href: a ? a.getAttribute('href') : null,
+      visible: !!ar && ar.top >= nr.top && ar.bottom <= nr.bottom,
+      navScrollTop: nav.scrollTop,
+    };
+  };
+  const scrollToHeading = (text) => {
+    const h = Array.from(document.querySelectorAll('h2')).find((el) => el.textContent.trim() === text);
+    h.scrollIntoView({ block: 'start' });
+    return h.id;
+  };
+
+  const first = await evalFn(state);
+  assert.ok(first.overflow, '検査の前提: 目次が目次の枠より長くなっていません');
+
+  const lastId = await evalFn(scrollToHeading, '見出し58');
+  await waitFor(
+    async () => {
+      const st = await evalFn(state);
+      return st.href === '#' + lastId && st.visible;
+    },
+    { message: '後ろの見出しへスクロールしても、強調中の項目が目次の見える範囲に入りませんでした' }
+  );
+  const afterDown = await evalFn(state);
+  assert.ok(afterDown.navScrollTop > 0, '目次がスクロールしていません');
+
+  const topId = await evalFn(scrollToHeading, '見出し2');
+  await waitFor(
+    async () => {
+      const st = await evalFn(state);
+      return st.href === '#' + topId && st.visible;
+    },
+    { message: '先頭側へ戻っても、強調中の項目が目次の見える範囲に戻りませんでした' }
+  );
+}
+
 // ---------- CLI 引数 ----------
 const ARGV = process.argv.slice(2);
 function argValue(flag) {
@@ -2519,7 +2571,7 @@ async function runTests(browser) {
   });
 
   console.log('\n22b) HTML 出力: サイドバーの目次');
-  await test('通常出力: サイドバーの目次が h2〜h6(ignore を除く)の文書順・見出し番号と一致し、script 要素が無い', async () => {
+  await test('通常出力: サイドバーの目次が h2〜h6(ignore を除く)の文書順・見出し番号と一致し、script 要素は目次の追従用の 1 つだけ', async () => {
     const dir = await mkTmpDir();
     try {
       const content = [
@@ -2609,7 +2661,7 @@ async function runTests(browser) {
         );
         assert.equal(data.navAriaLabel, '目次', 'nav の aria-label が想定と違います');
         assert.equal(data.titleText, '目次', '目次の見出し文字が想定と違います');
-        assert.equal(data.scriptCount, 0, 'script 要素が含まれています');
+        assert.equal(data.scriptCount, 1, 'script 要素は目次の追従用の 1 つだけのはずです');
 
         printConsoleErrors(consoleErrors2, 'HTML 出力(通常)のサイドバー目次');
         assert.equal(consoleErrors2.length, 0, 'コンソールエラーが発生しました');
@@ -2696,6 +2748,62 @@ async function runTests(browser) {
       } finally {
         await context.close();
       }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test('目次が画面より長い文書: 後ろの見出しへスクロールすると、強調中の項目が目次の見える範囲に入るよう目次がスクロールする(HTML 出力)', async () => {
+    const dir = await mkTmpDir();
+    try {
+      await fs.writeFile(path.join(dir, 'doc.md'), longSideTocDoc(60), 'utf8');
+      await withPage(browser, { rootDir: dir }, async ({ page }) => {
+        await pickFolderAndOpen(page, 'doc.md');
+        await page.evaluate(() => window.__mdpreview.exportNormal());
+        await waitFor(async () => existsSync(path.join(dir, 'doc.html')), { message: 'doc.html が出力されませんでした' });
+      });
+
+      const context = await browser.newContext();
+      const page2 = await context.newPage();
+      const consoleErrors2 = [];
+      attachDebugLogging(page2, consoleErrors2);
+      try {
+        await page2.setViewportSize({ width: 1400, height: 800 });
+        await page2.goto('file://' + path.join(dir, 'doc.html'));
+        await assertSideTocFollows(page2, (fn, arg) => page2.evaluate(fn, arg));
+        printConsoleErrors(consoleErrors2, '長い目次の追従(HTML 出力)');
+        assert.equal(consoleErrors2.length, 0, 'コンソールエラーが発生しました');
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test('目次が画面より長い文書: アプリの「プレビューのみ」表示でも、強調中の項目に合わせて目次がスクロールする', async () => {
+    const dir = await mkTmpDir();
+    try {
+      await fs.writeFile(path.join(dir, 'doc.md'), longSideTocDoc(60), 'utf8');
+      await withPage(browser, { rootDir: dir }, async ({ page, consoleErrors }) => {
+        await page.setViewportSize({ width: 1600, height: 900 });
+        await pickFolderAndOpen(page, 'doc.md');
+        await page.click('.view-mode-btn[data-view-mode="preview"]');
+        await waitFor(
+          async () => !!(await page.evaluate(() => window.__mdpreview.getPreviewDocument().querySelector('.mdp-sidetoc a'))),
+          { message: 'プレビューのみ表示でサイドバー目次が出ませんでした' }
+        );
+        const evalInPreview = (fn, arg) =>
+          page.evaluate(
+            ({ src, arg }) => {
+              const doc = window.__mdpreview.getPreviewDocument();
+              return new Function('document', 'window', 'arg', `return (${src})(arg);`)(doc, doc.defaultView, arg);
+            },
+            { src: fn.toString(), arg }
+          );
+        await assertSideTocFollows(page, evalInPreview);
+        assert.equal(consoleErrors.length, 0, 'コンソールエラーが発生しました');
+      });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
