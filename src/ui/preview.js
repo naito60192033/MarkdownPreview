@@ -103,8 +103,11 @@ export function createPreview({ iframe, onOpenMdLink }) {
   let mermaidSeq = 0;
   let renderSeq = 0;
 
+  // 本文(#mdpreview-root)の外にあるサイドバー目次のリンクも拾うため、両方を含む
+  // #mdpreview-layout に付ける(srcdoc の iframe で `#見出し` を既定の動作に任せると、
+  // 親ページの URL に解決されて iframe がアプリ自体を読み込んでしまう)。
   function attachLinkHandler() {
-    wrapperEl.addEventListener('click', (e) => {
+    layoutEl.addEventListener('click', (e) => {
       const a = e.target.closest && e.target.closest('a[href]');
       if (!a) return;
       const href = a.getAttribute('href');

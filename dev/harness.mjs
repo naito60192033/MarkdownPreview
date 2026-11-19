@@ -2809,6 +2809,53 @@ async function runTests(browser) {
     }
   });
 
+  await test('アプリの「プレビューのみ」表示でサイドバー目次をクリックすると、iframe が遷移せずその見出しへスクロールする', async () => {
+    const dir = await mkTmpDir();
+    try {
+      await fs.writeFile(path.join(dir, 'doc.md'), longSideTocDoc(30), 'utf8');
+      await withPage(browser, { rootDir: dir }, async ({ page, consoleErrors }) => {
+        await page.setViewportSize({ width: 1600, height: 900 });
+        await pickFolderAndOpen(page, 'doc.md');
+        await page.click('.view-mode-btn[data-view-mode="preview"]');
+        await waitFor(
+          async () => !!(await page.evaluate(() => window.__mdpreview.getPreviewDocument().querySelector('.mdp-sidetoc a'))),
+          { message: 'プレビューのみ表示でサイドバー目次が出ませんでした' }
+        );
+        // window.__mdpreview.getPreviewDocument() は読み込み時の document を持ち続けるため、
+        // 遷移の有無は iframe の今の contentDocument で確かめる。
+        const current = (fn, arg) =>
+          page.evaluate(
+            ({ src, arg }) => {
+              const doc = document.getElementById('preview').contentDocument;
+              return new Function('document', 'arg', `return (${src})(arg);`)(doc, arg);
+            },
+            { src: fn.toString(), arg }
+          );
+        const href = await current(() => {
+          const a = Array.from(document.querySelectorAll('.mdp-sidetoc a')).find((x) => x.textContent.trim() === '見出し20');
+          return a ? a.getAttribute('href') : null;
+        });
+        assert.ok(href, '目次に「見出し20」がありません');
+        await page.frameLocator('#preview').locator(`.mdp-sidetoc a[href="${href}"]`).click();
+        await page.waitForTimeout(500);
+        const state = await current((h) => {
+          const el = document.getElementById(decodeURIComponent(h.slice(1)));
+          return {
+            url: document.URL,
+            hasRoot: !!document.getElementById('mdpreview-root'),
+            top: el ? Math.round(el.getBoundingClientRect().top) : null,
+          };
+        }, href);
+        assert.equal(state.url, 'about:srcdoc', `プレビューの iframe が別のページへ遷移しました: ${JSON.stringify(state)}`);
+        assert.ok(state.hasRoot, `プレビュー本文が消えました: ${JSON.stringify(state)}`);
+        assert.ok(state.top !== null && Math.abs(state.top) <= 2, `見出しの位置へ移動していません: ${JSON.stringify(state)}`);
+        assert.equal(consoleErrors.length, 0, 'コンソールエラーが発生しました');
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   await test('幅 700px では目次(nav)も帯も表示されない', async () => {
     const dir = await mkTmpDir();
     try {
